@@ -3322,6 +3322,93 @@ export async function saveFeeChallanServer(challan: FeeChallanDoc): Promise<stri
   return id;
 }
 
+export type DeleteFeeChallanResult =
+  | { ok: true; challan: FeeChallanDoc; cleanedPayments: number }
+  | { ok: false; error: "NOT_FOUND" | "HAS_PAYMENTS"; paidAmount?: number };
+
+/**
+ * Permanently deletes a FeeChallanDoc only when it has ZERO active payments (paidAmount === 0
+ * and no non-REVERSED PaymentDoc referencing it). Any REVERSED PaymentDoc and
+ * VoucherAdjustmentDoc referencing this challanId are deleted in the same transaction so no
+ * orphaned financial references remain. Never deletes a challan across schools.
+ */
+export async function deleteFeeChallanServer(
+  schoolId: string,
+  challanId: string
+): Promise<DeleteFeeChallanResult> {
+  assertProductionDbReady();
+
+  if (hasAdminCredentials) {
+    try {
+      const result = await adminDb.runTransaction(async (transaction) => {
+        const challanRef = adminDb.collection("feeChallans").doc(challanId);
+        const challanSnap = await transaction.get(challanRef);
+        if (!challanSnap.exists) {
+          return { ok: false as const, error: "NOT_FOUND" as const };
+        }
+        const challan = { id: challanSnap.id, ...challanSnap.data() } as FeeChallanDoc;
+        if (challan.schoolId !== schoolId) {
+          return { ok: false as const, error: "NOT_FOUND" as const };
+        }
+
+        const paymentsSnap = await transaction.get(
+          adminDb.collection("payments").where("schoolId", "==", schoolId).where("challanId", "==", challanId)
+        );
+        const payments = paymentsSnap.docs.map((d) => ({ id: d.id, ...d.data() } as PaymentDoc));
+        const activePayments = payments.filter((p) => p.voucherStatus !== "REVERSED");
+        if ((challan.paidAmount || 0) > 0 || activePayments.length > 0) {
+          return {
+            ok: false as const,
+            error: "HAS_PAYMENTS" as const,
+            paidAmount: challan.paidAmount || 0,
+          };
+        }
+
+        const adjSnap = await transaction.get(
+          adminDb.collection("voucherAdjustments").where("schoolId", "==", schoolId).where("challanId", "==", challanId)
+        );
+
+        transaction.delete(challanRef);
+        for (const pDoc of paymentsSnap.docs) transaction.delete(pDoc.ref);
+        for (const aDoc of adjSnap.docs) transaction.delete(aDoc.ref);
+
+        localStore.feeChallans.delete(challanId);
+        for (const p of payments) localStore.payments.delete(p.id);
+        for (const aDoc of adjSnap.docs) localStore.voucherAdjustments.delete(aDoc.id);
+
+        return { ok: true as const, challan, cleanedPayments: payments.length };
+      });
+      invalidateCachePrefix(cacheKeys.feeAggregatesPrefix(schoolId));
+      return result;
+    } catch (e) {
+      onFirestoreError(`deleteFeeChallanServer(${challanId})`, e);
+      if (process.env.NODE_ENV === "production" && !isServiceUnavailableError(e)) throw e;
+    }
+  }
+
+  // Local store fallback (development / unit tests without live Firestore)
+  const challan = localStore.feeChallans.get(challanId);
+  if (!challan || challan.schoolId !== schoolId) {
+    return { ok: false, error: "NOT_FOUND" };
+  }
+  const payments = Array.from(localStore.payments.values()).filter(
+    (p) => p.schoolId === schoolId && p.challanId === challanId
+  );
+  const activePayments = payments.filter((p) => p.voucherStatus !== "REVERSED");
+  if ((challan.paidAmount || 0) > 0 || activePayments.length > 0) {
+    return { ok: false, error: "HAS_PAYMENTS", paidAmount: challan.paidAmount || 0 };
+  }
+  localStore.feeChallans.delete(challanId);
+  for (const p of payments) localStore.payments.delete(p.id);
+  for (const [adjId, adj] of Array.from(localStore.voucherAdjustments.entries())) {
+    if (adj.schoolId === schoolId && adj.challanId === challanId) {
+      localStore.voucherAdjustments.delete(adjId);
+    }
+  }
+  invalidateCachePrefix(cacheKeys.feeAggregatesPrefix(schoolId));
+  return { ok: true, challan, cleanedPayments: payments.length };
+}
+
 // Only ever called with a single, fully-formed PaymentDoc (/api/fees PUT, via the
 // recordPaymentServer alias below) — verified by grep. The alternate positional-args shape
 // this previously also accepted had no real caller and stored `studentId: "placeholder"`

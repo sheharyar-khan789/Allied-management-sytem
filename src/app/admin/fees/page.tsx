@@ -48,6 +48,18 @@ export default function FeeManagementPage() {
   const [voidChallanReason, setVoidChallanReason] = useState("");
   const [voidChallanError, setVoidChallanError] = useState("");
   const [voidChallanSaving, setVoidChallanSaving] = useState(false);
+
+  // Safe Delete & Bulk Delete state
+  const [deleteChallan, setDeleteChallan] = useState<any>(null);
+  const [deleteChallanReason, setDeleteChallanReason] = useState("");
+  const [deleteChallanError, setDeleteChallanError] = useState("");
+  const [deleteChallanSaving, setDeleteChallanSaving] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [bulkDeleteReason, setBulkDeleteReason] = useState("");
+  const [bulkDeleteError, setBulkDeleteError] = useState("");
+  const [bulkDeleteSaving, setBulkDeleteSaving] = useState(false);
+  const [deleteSuccessMessage, setDeleteSuccessMessage] = useState("");
   // One request per typed query, not one per keystroke.
   const debouncedSearch = useDebouncedValue(search.trim(), 400);
 
@@ -216,6 +228,95 @@ export default function FeeManagementPage() {
       setVoidChallanError("Could not void the challan. Check your connection and try again.");
     } finally {
       setVoidChallanSaving(false);
+    }
+  };
+
+  const toggleSelectRow = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAll = () => {
+    if (challans.length === 0) return;
+    const allSelected = challans.every((ch: any) => selectedIds.has(ch.id));
+    if (allSelected) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(challans.map((ch: any) => ch.id)));
+    }
+  };
+
+  const confirmDeleteChallan = async () => {
+    if (!deleteChallan) return;
+    setDeleteChallanError("");
+    setDeleteChallanSaving(true);
+    try {
+      const res = await fetch("/api/fees/challans/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          challanIds: [deleteChallan.id],
+          reason: deleteChallanReason.trim() || undefined,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setDeleteChallanError(json.error || "Could not delete the fee entry.");
+        return;
+      }
+      setDeleteChallan(null);
+      setDeleteChallanReason("");
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(deleteChallan.id);
+        return next;
+      });
+      setDeleteSuccessMessage(`Deleted fee entry ${deleteChallan.challanNumber} for ${deleteChallan.studentName}.`);
+      setTimeout(() => setDeleteSuccessMessage(""), 5000);
+      await fetchFees();
+    } catch {
+      setDeleteChallanError("Could not delete the fee entry. Check your connection and try again.");
+    } finally {
+      setDeleteChallanSaving(false);
+    }
+  };
+
+  const confirmBulkDeleteChallans = async () => {
+    if (selectedIds.size === 0) return;
+    setBulkDeleteError("");
+    setBulkDeleteSaving(true);
+    try {
+      const res = await fetch("/api/fees/challans/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          challanIds: Array.from(selectedIds),
+          reason: bulkDeleteReason.trim() || undefined,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setBulkDeleteError(json.error || "Could not delete the selected fee entries.");
+        return;
+      }
+      setBulkDeleteOpen(false);
+      setBulkDeleteReason("");
+      setSelectedIds(new Set());
+      const blockedCount = Array.isArray(json.blocked) ? json.blocked.length : 0;
+      setDeleteSuccessMessage(
+        `Deleted ${json.deletedCount} fee ${json.deletedCount === 1 ? "entry" : "entries"} (Rs. ${(json.totalExpectedRemoved || 0).toLocaleString()}).` +
+          (blockedCount > 0 ? ` ${blockedCount} entry/entries with active payments were skipped.` : "")
+      );
+      setTimeout(() => setDeleteSuccessMessage(""), 6000);
+      await fetchFees();
+    } catch {
+      setBulkDeleteError("Could not delete the selected fee entries. Check your connection and try again.");
+    } finally {
+      setBulkDeleteSaving(false);
     }
   };
 
@@ -440,6 +541,47 @@ export default function FeeManagementPage() {
         </div>
       </div>
 
+      {/* Bulk Selection / Delete Feedback Bar */}
+      {deleteSuccessMessage && (
+        <div className="p-3 rounded-lg bg-tertiary-container/10 border border-on-tertiary-container/30 text-on-tertiary-container text-xs font-bold flex items-center gap-2 no-print">
+          <span className="material-symbols-outlined text-[18px]">check_circle</span>
+          <span>{deleteSuccessMessage}</span>
+        </div>
+      )}
+
+      {selectedIds.size > 0 && (
+        <div className="p-3 rounded-xl bg-error-container/20 border border-error/30 flex flex-wrap items-center justify-between gap-3 no-print">
+          <div className="text-xs font-semibold text-on-surface">
+            <strong>{selectedIds.size}</strong> fee {selectedIds.size === 1 ? "entry" : "entries"} selected &nbsp;|&nbsp;
+            Total Expected:{" "}
+            <strong>
+              {formatCurrency(
+                challans
+                  .filter((c: any) => selectedIds.has(c.id))
+                  .reduce((sum: number, c: any) => sum + (Number(c.totalExpected) || 0), 0)
+              )}
+            </strong>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedIds(new Set())}
+              className="px-3 py-1.5 rounded-lg bg-surface-container text-on-surface text-xs font-semibold hover:bg-surface-container-high"
+            >
+              Clear Selection
+            </button>
+            <button
+              type="button"
+              onClick={() => { setBulkDeleteError(""); setBulkDeleteReason(""); setBulkDeleteOpen(true); }}
+              className="px-4 py-1.5 rounded-lg bg-error text-on-error text-xs font-semibold hover:bg-error/90 flex items-center gap-1"
+            >
+              <span className="material-symbols-outlined text-[16px]">delete</span>
+              Delete Selected ({selectedIds.size})
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Challans Table */}
       <div className="bg-surface-container-lowest rounded-xl shadow-sm border border-surface-container-high/40 overflow-hidden">
         {loading ? (
@@ -457,6 +599,15 @@ export default function FeeManagementPage() {
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-surface-container-low text-on-surface-variant font-label-sm text-[11px] uppercase tracking-wider border-b border-surface-container-high/40">
+                  <th className="py-3 px-3 no-print w-8">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all fee entries on this page"
+                      checked={challans.length > 0 && challans.every((ch: any) => selectedIds.has(ch.id))}
+                      onChange={toggleSelectAll}
+                      className="rounded border-outline-variant"
+                    />
+                  </th>
                   <th className="py-3 px-4 font-bold">Challan #</th>
                   <th className="py-3 px-4 font-bold">Student</th>
                   <th className="py-3 px-4 font-bold">Class</th>
@@ -472,6 +623,15 @@ export default function FeeManagementPage() {
               <tbody className="divide-y divide-surface-container-low">
                 {challans.map((ch: any) => (
                   <tr key={ch.id} className="hover:bg-surface-container-low/40 transition-colors">
+                    <td className="py-3 px-3 no-print">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select challan ${ch.challanNumber}`}
+                        checked={selectedIds.has(ch.id)}
+                        onChange={() => toggleSelectRow(ch.id)}
+                        className="rounded border-outline-variant"
+                      />
+                    </td>
                     <td className="py-3 px-4 font-mono font-bold text-on-surface">{ch.challanNumber}</td>
                     <td className="py-3 px-4 font-bold text-on-surface">
                       <div>{ch.studentName}</div>
@@ -548,10 +708,17 @@ export default function FeeManagementPage() {
                         </button>
                       )}
                       {ch.status !== "VOID" && ch.paidAmount === 0 && (
-                        <button type="button" onClick={() => { setVoidChallan(ch); setVoidChallanReason(""); setVoidChallanError(""); }} className="text-error font-semibold text-[11px] hover:underline">
+                        <button type="button" onClick={() => { setVoidChallan(ch); setVoidChallanReason(""); setVoidChallanError(""); }} className="text-amber-700 font-semibold text-[11px] hover:underline">
                           Void
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => { setDeleteChallan(ch); setDeleteChallanReason(""); setDeleteChallanError(""); }}
+                        className="text-error font-semibold text-[11px] hover:underline"
+                      >
+                        Delete
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -755,6 +922,134 @@ export default function FeeManagementPage() {
               <button type="button" onClick={() => setVoidChallan(null)} className="px-3 py-1.5 rounded bg-surface-container text-on-surface font-semibold text-xs">Cancel</button>
               <button type="button" onClick={confirmVoidChallan} disabled={voidChallanSaving} className="px-4 py-1.5 rounded bg-error text-on-error font-semibold hover:bg-error/90 disabled:opacity-50 text-xs">
                 {voidChallanSaving ? "Voiding..." : "Confirm Void"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Safe Single Delete Confirmation Modal */}
+      {deleteChallan && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 overflow-y-auto">
+          <div role="dialog" aria-modal="true" aria-labelledby="delete-challan-heading" className="bg-surface-container-lowest rounded-xl max-w-md w-full p-5 shadow-2xl border border-surface-container-high space-y-4 my-8">
+            <div className="flex items-center justify-between border-b border-surface-container-low pb-2">
+              <h3 id="delete-challan-heading" className="font-headline-md text-sm font-bold text-error flex items-center gap-1.5">
+                <span className="material-symbols-outlined text-[18px]">delete_forever</span>
+                Delete Fee Entry
+              </h3>
+              <button onClick={() => setDeleteChallan(null)} className="text-on-surface-variant hover:text-on-surface">
+                <span className="material-symbols-outlined text-[20px]">close</span>
+              </button>
+            </div>
+
+            <div className="p-3 rounded-lg bg-surface-container-low border border-outline-variant/30 text-xs space-y-1">
+              <div><strong>Student:</strong> {deleteChallan.studentName} ({deleteChallan.admissionNumber || "N/A"})</div>
+              <div><strong>Challan #:</strong> <span className="font-mono">{deleteChallan.challanNumber}</span></div>
+              <div><strong>Fee Month:</strong> {deleteChallan.month} {deleteChallan.year}</div>
+              <div><strong>Expected Amount:</strong> {formatCurrency(deleteChallan.totalExpected)}</div>
+              <div><strong>Paid Amount:</strong> {formatCurrency(deleteChallan.paidAmount)} &nbsp;|&nbsp; <strong>Status:</strong> {deleteChallan.status}</div>
+            </div>
+
+            {deleteChallan.paidAmount > 0 ? (
+              <div role="alert" className="p-3 rounded-lg bg-error-container text-on-error-container text-xs font-semibold">
+                This entry has {formatCurrency(deleteChallan.paidAmount)} in recorded payments. To protect financial integrity, reverse the payment voucher(s) in Voucher Management before deleting this entry.
+              </div>
+            ) : (
+              <p className="text-xs text-on-surface-variant">
+                No active payments are recorded against this entry. Deleting it will permanently remove it from Firestore, recalculate all fee summaries and balances, and log this action in the audit log.
+              </p>
+            )}
+
+            {deleteChallanError && (
+              <div role="alert" className="p-2.5 rounded bg-error-container text-on-error-container text-xs">{deleteChallanError}</div>
+            )}
+
+            <div>
+              <label className="block font-semibold text-on-surface text-xs mb-1">Reason (optional)</label>
+              <input
+                type="text"
+                value={deleteChallanReason}
+                onChange={(e) => setDeleteChallanReason(e.target.value)}
+                placeholder="e.g. Test/initial setup entry cleanup"
+                className="w-full h-8 px-3 rounded bg-surface-container-low text-on-surface border border-outline-variant/40 text-xs"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-surface-container-low">
+              <button type="button" onClick={() => setDeleteChallan(null)} className="px-3 py-1.5 rounded bg-surface-container text-on-surface font-semibold text-xs">Cancel</button>
+              <button
+                type="button"
+                onClick={confirmDeleteChallan}
+                disabled={deleteChallanSaving || deleteChallan.paidAmount > 0}
+                className="px-4 py-1.5 rounded bg-error text-on-error font-semibold hover:bg-error/90 disabled:opacity-50 text-xs"
+              >
+                {deleteChallanSaving ? "Deleting..." : "Confirm Permanent Delete"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Delete Confirmation Modal */}
+      {bulkDeleteOpen && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 overflow-y-auto">
+          <div role="dialog" aria-modal="true" aria-labelledby="bulk-delete-heading" className="bg-surface-container-lowest rounded-xl max-w-md w-full p-5 shadow-2xl border border-surface-container-high space-y-4 my-8">
+            <div className="flex items-center justify-between border-b border-surface-container-low pb-2">
+              <h3 id="bulk-delete-heading" className="font-headline-md text-sm font-bold text-error flex items-center gap-1.5">
+                <span className="material-symbols-outlined text-[18px]">delete_sweep</span>
+                Confirm Bulk Fee Deletion
+              </h3>
+              <button onClick={() => setBulkDeleteOpen(false)} className="text-on-surface-variant hover:text-on-surface">
+                <span className="material-symbols-outlined text-[20px]">close</span>
+              </button>
+            </div>
+
+            {(() => {
+              const selectedRows = challans.filter((c: any) => selectedIds.has(c.id));
+              const totalAffected = selectedRows.reduce((s: number, c: any) => s + (Number(c.totalExpected) || 0), 0);
+              const withPayments = selectedRows.filter((c: any) => (Number(c.paidAmount) || 0) > 0).length;
+              return (
+                <>
+                  <div className="p-3 rounded-lg bg-surface-container-low border border-outline-variant/30 text-xs space-y-1">
+                    <div><strong>Total Selected Entries:</strong> {selectedRows.length}</div>
+                    <div><strong>Total Expected Amount Affected:</strong> {formatCurrency(totalAffected)}</div>
+                    {withPayments > 0 && (
+                      <div className="text-error font-semibold pt-1">
+                        {withPayments} selected {withPayments === 1 ? "entry has" : "entries have"} active payments and will be safely skipped.
+                      </div>
+                    )}
+                  </div>
+                  <p className="text-xs text-on-surface-variant">
+                    Eligible unpaid/reversed entries will be permanently deleted from Firestore and logged in the audit log. Student records, fee structures, and unrelated data will not be affected.
+                  </p>
+                </>
+              );
+            })()}
+
+            {bulkDeleteError && (
+              <div role="alert" className="p-2.5 rounded bg-error-container text-on-error-container text-xs">{bulkDeleteError}</div>
+            )}
+
+            <div>
+              <label className="block font-semibold text-on-surface text-xs mb-1">Reason (optional)</label>
+              <input
+                type="text"
+                value={bulkDeleteReason}
+                onChange={(e) => setBulkDeleteReason(e.target.value)}
+                placeholder="e.g. Cleanup of old test fee entries"
+                className="w-full h-8 px-3 rounded bg-surface-container-low text-on-surface border border-outline-variant/40 text-xs"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-surface-container-low">
+              <button type="button" onClick={() => setBulkDeleteOpen(false)} className="px-3 py-1.5 rounded bg-surface-container text-on-surface font-semibold text-xs">Cancel</button>
+              <button
+                type="button"
+                onClick={confirmBulkDeleteChallans}
+                disabled={bulkDeleteSaving}
+                className="px-4 py-1.5 rounded bg-error text-on-error font-semibold hover:bg-error/90 disabled:opacity-50 text-xs"
+              >
+                {bulkDeleteSaving ? "Deleting..." : `Delete ${selectedIds.size} Selected`}
               </button>
             </div>
           </div>

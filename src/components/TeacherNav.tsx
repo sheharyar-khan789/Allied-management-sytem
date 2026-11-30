@@ -39,6 +39,7 @@ export default function TeacherNav({
     { label: "My Subjects", href: "/teacher", icon: "dashboard" },
     { label: "Timetable", href: "/teacher/timetable", icon: "calendar_month" },
     ...(canTakeAttendance ? [{ label: "Roll Call Register", href: "/teacher/attendance", icon: "how_to_reg" }] : []),
+    ...(canTakeAttendance ? [{ label: "Class Mark Sheet", href: "/teacher/my-class-marksheet", icon: "table_chart" }] : []),
     { label: "Rapid Gradebook", href: "/teacher/gradebook", icon: "edit_note" },
     { label: "Lesson Plans", href: "/teacher/lesson-plans", icon: "edit_calendar" },
     { label: "Students & Notes", href: "/teacher/students", icon: "assignment_ind" },

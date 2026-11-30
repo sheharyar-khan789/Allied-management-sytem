@@ -211,8 +211,8 @@ export default function TeacherAttendanceRegisterPage() {
 
       {saveSuccess && (
         <div className="p-3 rounded-lg bg-tertiary-container/10 border border-on-tertiary-container/30 text-on-tertiary-container text-xs font-bold flex items-center gap-2">
-          <span className="material-symbols-outlined text-[18px]">check_circle</span>
-          <span>Classroom attendance submitted successfully.</span>
+          <span className="material-symbols-outlined text-[18px]">lock</span>
+          <span>Attendance Submitted — Locked. This record is now read-only. Contact an administrator for any corrections.</span>
         </div>
       )}
 
@@ -253,8 +253,8 @@ export default function TeacherAttendanceRegisterPage() {
           <span className="material-symbols-outlined text-[18px]">lock</span>
           <span>
             {locked
-              ? "This register is locked and read-only. Attendance can only be marked or changed within 24 hours of being recorded; contact an administrator for corrections."
-              : "Some records were marked more than 24 hours ago and are locked (read-only). Only an administrator can change them."}
+              ? "Attendance Submitted — Locked. This register has been submitted and is read-only. Contact an administrator to make any corrections."
+              : "Some records are locked (submitted). Only an administrator can correct them."}
           </span>
         </div>
       )}

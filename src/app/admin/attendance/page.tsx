@@ -6,8 +6,6 @@ import { todayLocalISO } from "@/lib/date-utils";
 export default function AttendanceManagementPage() {
   const [classes, setClasses] = useState<any[]>([]);
   const [selectedClassId, setSelectedClassId] = useState("");
-  // "" = the class's daily register (the one student/parent/report figures use); otherwise a
-  // subject register marked by that subject's teacher.
   const [selectedSubjectId, setSelectedSubjectId] = useState("");
   const [selectedDate, setSelectedDate] = useState(todayLocalISO());
   const [roster, setRoster] = useState<any[]>([]);
@@ -15,14 +13,16 @@ export default function AttendanceManagementPage() {
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [saveError, setSaveError] = useState("");
-  // Load failures (403 not-your-class, 401 expired session, 500) used to be swallowed, leaving
-  // an empty "No students enrolled" roster that looked like real data.
   const [loadError, setLoadError] = useState("");
-  // How many roster rows have a stored record for this date. Unmarked rows display the default
-  // "Present", so without this an unsaved register looked identical to a saved one.
   const [savedCount, setSavedCount] = useState(0);
-  // True when any record on this register is past the 24h teacher window (admin can still edit).
   const [lockedForTeachers, setLockedForTeachers] = useState(false);
+
+  // Admin correction modal state
+  const [showCorrectionModal, setShowCorrectionModal] = useState(false);
+  const [correctionReason, setCorrectionReason] = useState("");
+  const [correcting, setCorrecting] = useState(false);
+  const [correctionError, setCorrectionError] = useState("");
+  const [correctionSuccess, setCorrectionSuccess] = useState("");
 
   useEffect(() => {
     fetch("/api/classes")
@@ -30,7 +30,6 @@ export default function AttendanceManagementPage() {
       .then((json) => {
         if (json.success && json.classes.length > 0) {
           setClasses(json.classes);
-          // Default to Class 5-A if available
           const class5A = json.classes.find((c: any) => c.displayName === "Class 5-A");
           setSelectedClassId(class5A ? class5A.id : json.classes[0].id);
         }
@@ -94,6 +93,7 @@ export default function AttendanceManagementPage() {
     setRoster((prev) => prev.map((item) => ({ ...item, status: "PRESENT" })));
   };
 
+  // Admin direct save (for un-submitted records or same-session new records)
   const handleSave = async () => {
     setSaving(true);
     setSaveError("");
@@ -115,7 +115,7 @@ export default function AttendanceManagementPage() {
 
       if (res.ok) {
         setSaveSuccess(true);
-        setTimeout(() => setSaveSuccess(false), 3000);
+        setTimeout(() => setSaveSuccess(false), 4000);
         await fetchAttendance(true);
       } else {
         const json = await res.json().catch(() => ({}));
@@ -126,6 +126,48 @@ export default function AttendanceManagementPage() {
       setSaveError("Failed to save attendance.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  // Admin correction for already-locked records
+  const handleCorrection = async () => {
+    if (!correctionReason.trim() || correctionReason.trim().length < 3) {
+      setCorrectionError("Please enter a correction reason (at least 3 characters).");
+      return;
+    }
+    setCorrecting(true);
+    setCorrectionError("");
+    setCorrectionSuccess("");
+    try {
+      const res = await fetch("/api/admin/attendance-correction", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          classId: selectedClassId,
+          ...(selectedSubjectId ? { subjectId: selectedSubjectId } : {}),
+          date: selectedDate,
+          reason: correctionReason.trim(),
+          records: roster.map((r) => ({
+            studentId: r.studentId,
+            status: r.status,
+            remarks: r.remarks || "",
+          })),
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success) {
+        setCorrectionSuccess(json.message || "Correction applied and audit log created.");
+        setCorrectionReason("");
+        setShowCorrectionModal(false);
+        await fetchAttendance(true);
+      } else {
+        setCorrectionError(json.error || "Failed to apply correction.");
+      }
+    } catch (err) {
+      console.error(err);
+      setCorrectionError("Failed to apply correction. Please check your connection.");
+    } finally {
+      setCorrecting(false);
     }
   };
 
@@ -146,11 +188,11 @@ export default function AttendanceManagementPage() {
               Daily Attendance Register
             </h1>
             <span className="px-2.5 py-0.5 rounded-full bg-secondary/10 text-secondary font-label-sm text-xs font-bold">
-              Class Roster Register
+              Admin View
             </span>
           </div>
           <p className="font-body-md text-xs text-on-surface-variant mt-0.5">
-            Mark, verify, and persist daily attendance status for student cohorts with automatic database synchronization.
+            View, mark, and correct student attendance. All corrections are audit-logged.
           </p>
         </div>
 
@@ -162,15 +204,26 @@ export default function AttendanceManagementPage() {
           >
             Mark All Present
           </button>
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={saving}
-            className="px-4 py-2 rounded-lg bg-secondary text-on-secondary text-xs font-semibold hover:bg-secondary/90 shadow-sm transition-all flex items-center gap-1.5 disabled:opacity-50"
-          >
-            <span className="material-symbols-outlined text-[18px]">save</span>
-            <span>{saving ? "Saving Register..." : "Save Attendance"}</span>
-          </button>
+          {lockedForTeachers ? (
+            <button
+              type="button"
+              onClick={() => { setShowCorrectionModal(true); setCorrectionError(""); setCorrectionSuccess(""); }}
+              className="px-4 py-2 rounded-lg bg-error text-white text-xs font-semibold hover:bg-error/90 shadow-sm transition-all flex items-center gap-1.5"
+            >
+              <span className="material-symbols-outlined text-[18px]">edit_note</span>
+              <span>Admin Correction</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={saving}
+              className="px-4 py-2 rounded-lg bg-secondary text-on-secondary text-xs font-semibold hover:bg-secondary/90 shadow-sm transition-all flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <span className="material-symbols-outlined text-[18px]">save</span>
+              <span>{saving ? "Saving Register..." : "Save Attendance"}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -178,6 +231,13 @@ export default function AttendanceManagementPage() {
         <div className="p-3 rounded-lg bg-tertiary-container/10 border border-on-tertiary-container/30 text-on-tertiary-container text-xs font-bold flex items-center gap-2">
           <span className="material-symbols-outlined text-[18px]">check_circle</span>
           <span>Attendance register saved and locked into database successfully.</span>
+        </div>
+      )}
+
+      {correctionSuccess && (
+        <div className="p-3 rounded-lg bg-tertiary-container/10 border border-on-tertiary-container/30 text-on-tertiary-container text-xs font-bold flex items-center gap-2">
+          <span className="material-symbols-outlined text-[18px]">verified</span>
+          <span>{correctionSuccess}</span>
         </div>
       )}
 
@@ -214,15 +274,15 @@ export default function AttendanceManagementPage() {
       )}
 
       {!loading && lockedForTeachers && (
-        <div className="p-3 rounded-lg bg-surface-container border border-outline-variant/40 text-on-surface text-xs font-semibold flex items-center gap-2">
+        <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold flex items-center gap-2">
           <span className="material-symbols-outlined text-[18px]">lock</span>
           <span>
-            Locked for teachers: records outside the 24-hour marking window (shown with a lock) are read-only for faculty. As an administrator you can still correct them; every change is audit-logged.
+            Attendance Submitted — Locked for teachers. Use <strong>Admin Correction</strong> to make changes. Every correction requires a reason and is audit-logged.
           </span>
         </div>
       )}
 
-      {/* Control Bar: Class selector + Date picker */}
+      {/* Control Bar */}
       <div className="p-4 rounded-xl bg-surface-container-lowest shadow-sm border border-surface-container-high/40 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
           <div>
@@ -333,7 +393,7 @@ export default function AttendanceManagementPage() {
                       <span className="inline-flex items-center gap-1">
                         {item.name}
                         {item.lockedForTeachers && (
-                          <span className="material-symbols-outlined text-[14px] text-on-surface-variant" title="Locked for teachers (marked more than 24 hours ago)" aria-label="Locked for teachers">
+                          <span className="material-symbols-outlined text-[14px] text-on-surface-variant" title="Locked for teachers (submitted — admin correction required)" aria-label="Locked for teachers">
                             lock
                           </span>
                         )}
@@ -341,7 +401,7 @@ export default function AttendanceManagementPage() {
                     </td>
                     <td className="py-3 px-4 font-mono text-on-surface-variant">{item.admissionNumber}</td>
 
-                    {/* Interactive Status Buttons */}
+                    {/* Interactive Status Buttons — Admin can always edit */}
                     <td className="py-3 px-4">
                       <div className="flex items-center justify-center gap-1">
                         <button
@@ -408,6 +468,82 @@ export default function AttendanceManagementPage() {
           </div>
         )}
       </div>
+
+      {/* Admin Correction Modal */}
+      {showCorrectionModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-surface rounded-2xl shadow-xl w-full max-w-md p-6 flex flex-col gap-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-headline-sm text-lg font-bold text-on-surface flex items-center gap-2">
+                  <span className="material-symbols-outlined text-error text-[22px]">edit_note</span>
+                  Admin Attendance Correction
+                </h2>
+                <p className="text-xs text-on-surface-variant mt-0.5">
+                  Corrections to locked (submitted) attendance require a written reason. This action is audit-logged.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCorrectionModal(false)}
+                className="p-1 rounded-lg hover:bg-surface-container text-on-surface-variant"
+                aria-label="Close"
+              >
+                <span className="material-symbols-outlined text-[20px]">close</span>
+              </button>
+            </div>
+
+            <div className="p-3 rounded-lg bg-error-container/20 border border-error/30 text-on-error-container text-xs">
+              <strong>Class:</strong> {classes.find((c) => c.id === selectedClassId)?.displayName || selectedClassId} &nbsp;|&nbsp;
+              <strong>Date:</strong> {selectedDate} &nbsp;|&nbsp;
+              <strong>Records:</strong> {roster.length} students
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-on-surface mb-1" htmlFor="correction-reason">
+                Correction Reason <span className="text-error">*</span>
+              </label>
+              <textarea
+                id="correction-reason"
+                value={correctionReason}
+                onChange={(e) => setCorrectionReason(e.target.value)}
+                placeholder="Explain why this attendance needs to be corrected (e.g. 'Student was present but marked absent in error')..."
+                rows={3}
+                className="w-full px-3 py-2 rounded-lg bg-surface-container-low text-xs text-on-surface border border-outline-variant/40 focus:outline-none focus:ring-2 focus:ring-error/30 resize-none"
+              />
+              <p className="text-[10px] text-on-surface-variant mt-1">
+                Minimum 3 characters. This reason will be stored in the audit log.
+              </p>
+            </div>
+
+            {correctionError && (
+              <div className="p-2 rounded-lg bg-error-container text-on-error-container text-xs font-semibold flex items-center gap-1">
+                <span className="material-symbols-outlined text-[16px]">error</span>
+                {correctionError}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowCorrectionModal(false)}
+                className="px-4 py-2 rounded-lg bg-surface-container text-on-surface text-xs font-semibold hover:bg-surface-container-high"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleCorrection}
+                disabled={correcting || correctionReason.trim().length < 3}
+                className="px-4 py-2 rounded-lg bg-error text-white text-xs font-semibold hover:bg-error/90 disabled:opacity-50 flex items-center gap-1.5"
+              >
+                <span className="material-symbols-outlined text-[16px]">verified_user</span>
+                <span>{correcting ? "Applying Correction..." : "Apply Correction & Audit Log"}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

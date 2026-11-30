@@ -116,6 +116,7 @@ export async function POST(req: NextRequest) {
     if (!parsedBody.ok) return parsedBody.response;
     const body = parsedBody.data;
     const { classId, date, records } = body;
+    const reason = typeof body.reason === "string" ? body.reason.trim() : "";
     const subjectId: string | null =
       typeof body.subjectId === "string" && body.subjectId.trim() ? body.subjectId.trim() : null;
 
@@ -178,6 +179,7 @@ export async function POST(req: NextRequest) {
 
     const attendanceDocs: AttendanceDoc[] = [];
     const lockedStudentIds: string[] = [];
+    const auditChanges: { studentId: string; previous: string; updated: string }[] = [];
     let overriddenLocked = 0;
 
     for (const r of records as { studentId: string; status: AttendanceDoc["status"]; remarks?: string }[]) {
@@ -192,14 +194,36 @@ export async function POST(req: NextRequest) {
           lockedStudentIds.push(r.studentId);
           continue;
         }
-        if (locked) overriddenLocked++;
+        if (locked) {
+          overriddenLocked++;
+          auditChanges.push({ studentId: r.studentId, previous: existing.status, updated: r.status });
+        }
+        const existingHistory = Array.isArray((existing as any).correctionHistory)
+          ? (existing as any).correctionHistory
+          : [];
+        const correctionHistory = locked
+          ? [
+              ...existingHistory,
+              {
+                at: nowIso,
+                by: authUser.uid,
+                byName: authUser.name || authUser.email,
+                reason,
+                previousStatus: existing.status,
+                newStatus: r.status,
+                previousRemarks: existing.remarks || "",
+                newRemarks: remarks,
+              },
+            ]
+          : existingHistory;
         attendanceDocs.push({
           ...existing,
           status: r.status,
           remarks,
           updatedBy: authUser.uid,
           updatedAt: nowIso,
-        });
+          ...(correctionHistory.length > 0 ? { correctionHistory } : {}),
+        } as AttendanceDoc & { correctionHistory?: any[] });
         continue;
       }
 
@@ -228,7 +252,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error:
-            "Attendance is locked: teachers can only mark or change attendance within 24 hours of it being recorded. Please contact an administrator to make this change.",
+            "Attendance is locked: teachers cannot modify submitted attendance. Please contact an administrator to make this change.",
           locked: true,
           lockedStudentIds,
         },
@@ -236,9 +260,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (overriddenLocked > 0 && reason.length < 3) {
+      return NextResponse.json(
+        {
+          error: "A correction reason of at least 3 characters is required when modifying locked attendance.",
+        },
+        { status: 400 }
+      );
+    }
+
     if (attendanceDocs.length === 0) {
       return NextResponse.json({
         success: true,
+        saved: 0,
         message: "No attendance changes to save.",
       });
     }
@@ -247,17 +281,21 @@ export async function POST(req: NextRequest) {
     // them lets the attendance totals be adjusted without reading the records again.
     await saveAttendanceBulkServer(attendanceDocs, existingRecords);
 
+    const changesSummary = auditChanges
+      .map((c) => `${c.studentId}: ${c.previous} -> ${c.updated}`)
+      .join("; ");
+
     await createAuditLogServer(
       authUser.schoolId,
       authUser.uid,
       authUser.email,
       authUser.role,
-      "MARK_ATTENDANCE",
+      overriddenLocked > 0 ? "ADMIN_ATTENDANCE_CORRECTION" : "MARK_ATTENDANCE",
       "ATTENDANCE",
       classId,
-      `Recorded ${subject ? `${subject.name} subject` : "daily"} roll call for class on ${date} (${attendanceDocs.length} of ${records.length} records changed` +
-        (overriddenLocked > 0 ? `, including ${overriddenLocked} locked record(s) edited by admin override` : "") +
-        ")."
+      overriddenLocked > 0
+        ? `Admin correction on ${date}${subject ? ` (${subject.name})` : ""}. Reason: "${reason}". Changes (${overriddenLocked}): ${changesSummary}`
+        : `Recorded ${subject ? `${subject.name} subject` : "daily"} roll call for class on ${date} (${attendanceDocs.length} of ${records.length} records changed).`
     );
 
     return NextResponse.json({

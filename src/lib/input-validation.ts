@@ -213,6 +213,7 @@ export const attendanceBodySchema = z
     classId: idString.optional(),
     subjectId: optionalRef,
     date: z.string().max(20).optional(),
+    reason: z.string().trim().max(500).optional(),
     records: z
       .array(
         z

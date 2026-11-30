@@ -61,12 +61,12 @@ async function run() {
   await updateSchoolSettingsServer(settings);
 
   // ---------------------------------------------------------------------------
-  // Pure lock rules
+  // Pure lock rules (immediate lock on submit)
   // ---------------------------------------------------------------------------
   const t0 = Date.parse("2026-09-10T08:00:00.000Z");
   const rec = { createdAt: new Date(t0).toISOString(), updatedAt: new Date(t0).toISOString() };
-  assert(!isAttendanceLockedForTeacher(rec, t0 + 23 * HOUR), "Lock rule: record editable 23h after marking");
-  assert(isAttendanceLockedForTeacher(rec, t0 + ATTENDANCE_TEACHER_EDIT_WINDOW_MS), "Lock rule: record locked at exactly 24h");
+  assert(isAttendanceLockedForTeacher(rec, t0 + 1), "Lock rule: record locked immediately after marking");
+  assert(isAttendanceLockedForTeacher(rec, t0 + ATTENDANCE_TEACHER_EDIT_WINDOW_MS), "Lock rule: record remains locked at 24h");
   assert(isAttendanceLockedForTeacher({ createdAt: "", updatedAt: "" }, t0), "Lock rule: record with no timestamp fails closed (locked)");
   assert(isAttendanceDateOpenForTeacher("2026-09-10", t0 + 20 * HOUR), "Lock rule: teacher may still mark yesterday's date within 24h");
   assert(!isAttendanceDateOpenForTeacher("2026-09-05", t0), "Lock rule: teacher cannot backfill a date older than 24h");
@@ -117,45 +117,56 @@ async function run() {
       body: body ? JSON.stringify(body) : undefined,
     });
   }
-  const mark = (token: string, date: string, status: string) =>
+  const mark = (token: string, date: string, status: string, reason?: string) =>
     attendancePost(req(token, "http://x/api/attendance", {
-      classId: oldClass.id, date, records: [{ studentId: oldStudent.id, status, remarks: "" }],
+      classId: oldClass.id, date,
+      ...(reason !== undefined ? { reason } : {}),
+      records: [{ studentId: oldStudent.id, status, remarks: "" }],
     }));
   const recordFor = async (date: string) =>
     (await getAttendanceServer(schoolId, date, oldClass.id))[0];
 
   // ---------------------------------------------------------------------------
-  // Attendance locking (server-side)
+  // Attendance locking (server-side, immediate lock on submit)
   // ---------------------------------------------------------------------------
   assert((await mark(teacherToken, today, "PRESENT")).status === 200, "Teacher can mark today's attendance");
   const first = await recordFor(today);
   assert(first?.academicYear === OLD_SESSION, "New attendance record is stamped with its class's session");
 
-  assert((await mark(teacherToken, today, "LATE")).status === 200, "Teacher can edit within 24 hours");
-  const edited = await recordFor(today);
-  assert(edited.status === "LATE" && edited.createdAt === first.createdAt, "Edit keeps the original createdAt (lock window not restarted)");
+  const immediateEdit = await mark(teacherToken, today, "LATE");
+  assert(immediateEdit.status === 403, "Teacher cannot edit immediately after submission (immediate lock)");
+  const afterImmediate = await recordFor(today);
+  assert(afterImmediate.status === "PRESENT" && afterImmediate.createdAt === first.createdAt, "Rejected edit leaves status and createdAt unchanged");
 
-  // Age the record past the teacher window.
+  // Age the record past 24h as well.
   const agedCreatedAt = new Date(Date.now() - 25 * HOUR).toISOString();
-  await saveAttendanceRecordServer({ ...edited, createdAt: agedCreatedAt });
+  await saveAttendanceRecordServer({ ...afterImmediate, createdAt: agedCreatedAt });
 
   const lockedGet = await attendanceGet(req(teacherToken, `http://x/api/attendance?classId=${oldClass.id}&date=${today}`)).then((r) => r.json());
-  assert(lockedGet.locked === true && lockedGet.roster[0].editable === false, "Teacher GET reports register as locked/read-only after 24h");
+  assert(lockedGet.locked === true && lockedGet.roster[0].editable === false, "Teacher GET reports register as locked/read-only");
 
   const teacherLockedEdit = await mark(teacherToken, today, "ABSENT");
   assert(teacherLockedEdit.status === 403, "Teacher edit of a locked record is rejected (403)");
-  assert((await recordFor(today)).status === "LATE", "Locked record is unchanged after rejected teacher edit");
+  assert((await recordFor(today)).status === "PRESENT", "Locked record is unchanged after rejected teacher edit");
 
-  assert((await mark(teacherToken, today, "LATE")).status === 200, "Teacher re-submitting an unchanged locked register is a no-op, not an error");
+  assert((await mark(teacherToken, today, "PRESENT")).status === 200, "Teacher re-submitting an unchanged locked register is a no-op, not an error");
 
   const adminGet = await attendanceGet(req(adminToken, `http://x/api/attendance?classId=${oldClass.id}&date=${today}`)).then((r) => r.json());
   assert(adminGet.locked === false && adminGet.lockedForTeachers === true && adminGet.roster[0].editable === true, "Admin GET: locked for teachers but editable by admin");
 
-  assert((await mark(adminToken, today, "ABSENT")).status === 200, "Admin can edit a locked record");
-  const overridden = await recordFor(today);
+  assert((await mark(adminToken, today, "ABSENT")).status === 400, "Admin override on locked record without reason is rejected (400)");
+  assert((await mark(adminToken, today, "ABSENT", "Verified medical leave")).status === 200, "Admin can edit a locked record with a valid reason");
+  const overridden = (await recordFor(today)) as any;
   assert(
-    overridden.status === "ABSENT" && overridden.createdAt === agedCreatedAt && overridden.updatedBy === "uid-lock-admin",
-    "Admin override keeps createdAt/lock and records updatedBy"
+    overridden.status === "ABSENT" &&
+    overridden.createdAt === agedCreatedAt &&
+    overridden.updatedBy === "uid-lock-admin" &&
+    Array.isArray(overridden.correctionHistory) &&
+    overridden.correctionHistory.length === 1 &&
+    overridden.correctionHistory[0].reason === "Verified medical leave" &&
+    overridden.correctionHistory[0].previousStatus === "PRESENT" &&
+    overridden.correctionHistory[0].newStatus === "ABSENT",
+    "Admin override keeps createdAt/lock, records updatedBy, and preserves correctionHistory"
   );
 
   const oldDate = new Date(Date.now() - 5 * 24 * HOUR).toISOString().split("T")[0];
