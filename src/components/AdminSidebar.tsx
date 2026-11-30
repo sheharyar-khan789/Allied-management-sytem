@@ -49,6 +49,7 @@ export default function AdminSidebar({
     { label: "Voucher Management", href: "/admin/fees/vouchers", icon: "receipt" },
     { label: "Payroll", href: "/admin/payroll", icon: "account_balance_wallet" },
     { label: "Exams & Results", href: "/admin/exams", icon: "assignment_turned_in" },
+    { label: "Report Card Printing", href: "/print/report-cards", icon: "print" },
     { label: "Student Observations", href: "/admin/observations", icon: "visibility" },
     { label: "Teacher Observations", href: "/admin/teacher-observations", icon: "fact_check" },
     { label: "Reports", href: "/admin/reports", icon: "bar_chart" },

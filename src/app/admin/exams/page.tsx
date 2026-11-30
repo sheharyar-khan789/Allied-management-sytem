@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState, useCallback } from "react";
+import Link from "next/link";
 import { formatDate } from "@/lib/utils";
 import FileUpload from "@/components/FileUpload";
 import MarksEntryGrid from "@/components/MarksEntryGrid";
@@ -322,14 +323,23 @@ export default function ExamsManagementPage() {
 
   return (
     <div className="flex flex-col w-full gap-space-lg">
-      <div>
-        <div className="flex items-center gap-2">
-          <h1 className="font-headline-lg text-2xl font-bold text-on-surface">Examinations &amp; Results</h1>
-          <span className="px-2.5 py-0.5 rounded-full bg-secondary/10 text-secondary font-label-sm text-xs font-bold">Gradebook</span>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <h1 className="font-headline-lg text-2xl font-bold text-on-surface">Examinations &amp; Results</h1>
+            <span className="px-2.5 py-0.5 rounded-full bg-secondary/10 text-secondary font-label-sm text-xs font-bold">Gradebook</span>
+          </div>
+          <p className="font-body-md text-xs text-on-surface-variant mt-0.5">
+            1. Create an exam • 2. Add its subjects with maximum and passing marks • 3. Enter marks per subject • 4. Publish to show results to students and parents.
+          </p>
         </div>
-        <p className="font-body-md text-xs text-on-surface-variant mt-0.5">
-          1. Create an exam • 2. Add its subjects with maximum and passing marks • 3. Enter marks per subject • 4. Publish to show results to students and parents.
-        </p>
+        <Link
+          href={selectedExamId ? `/print/report-cards?examId=${encodeURIComponent(selectedExamId)}` : "/print/report-cards"}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-secondary text-on-secondary font-label-md text-xs font-semibold hover:bg-secondary/90 shadow-sm self-start sm:self-auto"
+        >
+          <span className="material-symbols-outlined text-[18px]">print</span>
+          <span>Class-Wise Report Card Printing</span>
+        </Link>
       </div>
 
       {loadError && (

@@ -43,6 +43,44 @@ const ACADEMIC_PROGRESS_ITEMS = [
 
 const RATINGS = ["G", "S", "NI"] as const;
 
+export const OFFICIAL_ALLIED_LOGO = "/images/allied-schools-logo.jpeg";
+
+/**
+ * Dedicated print stylesheet for single & bulk report card printing.
+ * Ensures each report card fits cleanly on one A4 portrait page, avoids cutting tables/signatures,
+ * and inserts page breaks between students without leaving a trailing blank page.
+ */
+export function ReportCardPrintStyles() {
+  return (
+    <style>{`
+      .result-card-page {
+        break-inside: avoid;
+        page-break-inside: avoid;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+      @media print {
+        @page {
+          size: A4 portrait;
+          margin: 10mm;
+        }
+        html, body {
+          background: #fff !important;
+        }
+        .result-card-page {
+          margin: 0 auto !important;
+          border: 1.5px solid #1b365d !important;
+          box-shadow: none !important;
+        }
+        .result-card-page:not(:last-child) {
+          break-after: page;
+          page-break-after: always;
+        }
+      }
+    `}</style>
+  );
+}
+
 // ─── Small helpers ────────────────────────────────────────────────────────────
 
 function RatingCheckbox({ checked }: { checked: boolean }) {
@@ -157,33 +195,29 @@ function ExamCard({
     })),
   ];
 
+  const logoSrc = school.logoUrl || OFFICIAL_ALLIED_LOGO;
+
   return (
     <article
-      className="result-card-page print-sheet bg-white border border-gray-400 rounded-none
-                 mx-auto my-4 print:my-0 print:border-0 print:break-after-page"
+      className="result-card-page print-sheet bg-white border-2 border-[#1b365d] rounded-none
+                 mx-auto my-4 print:my-0"
       style={{ maxWidth: "210mm", fontFamily: "Arial, sans-serif" }}
     >
       {/* ── Header ── */}
-      <div className="border-b-2 border-black px-6 pt-4 pb-3 flex items-center gap-4">
-        {school.logoUrl ? (
-          /* eslint-disable-next-line @next/next/no-img-element */
-          <img
-            src={school.logoUrl}
-            alt="School logo"
-            className="h-16 w-16 object-contain flex-shrink-0"
-            style={{ maxWidth: 64 }}
-          />
-        ) : (
-          <div className="h-16 w-16 flex items-center justify-center border border-gray-300 flex-shrink-0 text-[9px] text-gray-400 text-center">
-            Logo
-          </div>
-        )}
+      <div className="border-b-2 border-[#1b365d] px-6 pt-4 pb-3 flex items-center gap-4 bg-white">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={logoSrc}
+          alt="Allied School logo"
+          className="h-16 w-16 object-contain flex-shrink-0"
+          style={{ maxWidth: 64 }}
+        />
         <div className="flex-1 text-center">
-          <h1 className="text-lg font-bold uppercase tracking-wide leading-tight">
+          <h1 className="text-lg font-bold uppercase tracking-wide leading-tight text-[#1b365d]">
             {school.name}
           </h1>
           {school.campusName && (
-            <p className="text-sm font-semibold">{school.campusName}</p>
+            <p className="text-sm font-semibold text-[#1b365d]">{school.campusName}</p>
           )}
           {school.address && (
             <p className="text-[11px] text-gray-600">{school.address}</p>
@@ -201,14 +235,14 @@ function ExamCard({
       </div>
 
       {/* ── Exam title ── */}
-      <div className="text-center py-2 border-b border-gray-300">
+      <div className="text-center py-2 border-b border-[#1b365d] bg-[#1b365d] text-white">
         <p className="text-sm font-bold uppercase tracking-widest">
           {sec.examName}
           {sec.term ? ` — ${sec.term}` : ""}
           {school.academicYear ? ` ${school.academicYear}` : ""}
         </p>
         {sec.status !== "PUBLISHED" && (
-          <span className="text-[10px] text-gray-500 italic">
+          <span className="text-[10px] text-blue-100 italic">
             (Not yet published)
           </span>
         )}
@@ -253,17 +287,17 @@ function ExamCard({
       <div className="px-4 pt-2 pb-1">
         <table className="w-full border-collapse text-[11px]">
           <thead>
-            <tr className="bg-gray-100">
-              <th className="border border-gray-400 py-1 px-2 text-center w-10">
+            <tr className="bg-[#1b365d] text-white">
+              <th className="border border-[#1b365d] py-1 px-2 text-center w-10">
                 Sr #
               </th>
-              <th className="border border-gray-400 py-1 px-2 text-left">
+              <th className="border border-[#1b365d] py-1 px-2 text-left">
                 Subject
               </th>
-              <th className="border border-gray-400 py-1 px-2 text-center w-24">
+              <th className="border border-[#1b365d] py-1 px-2 text-center w-24">
                 Total Marks
               </th>
-              <th className="border border-gray-400 py-1 px-2 text-center w-28">
+              <th className="border border-[#1b365d] py-1 px-2 text-center w-28">
                 Obtained Marks
               </th>
             </tr>
@@ -279,8 +313,8 @@ function ExamCard({
                 </td>
               </tr>
             ) : (
-              allSubjects.map((s) => (
-                <tr key={`${s.name}-${s.srNo}`}>
+              allSubjects.map((s, idx) => (
+                <tr key={`${s.name}-${s.srNo}`} className={idx % 2 === 1 ? "bg-[#f4f7fb]" : "bg-white"}>
                   <td className="border border-gray-400 py-1 px-2 text-center">
                     {String(s.srNo).padStart(2, "0")}
                   </td>
@@ -467,20 +501,25 @@ function ExamCard({
       </div>
 
       {/* ── Signature blocks ── */}
-      <div className="px-4 pt-4 pb-6 border-t border-gray-300 grid grid-cols-2 gap-8 text-[11px]">
+      <div className="px-4 pt-4 pb-6 border-t border-gray-300 grid grid-cols-3 gap-6 text-[11px] items-end">
         <div className="text-center">
-          <div className="border-t border-black pt-1 mt-10">
-            <span className="font-semibold">{classTeacherName || ""}</span>
-            <div className="text-[10px] text-gray-600">Class Teacher</div>
+          <div className="border-t border-[#1b365d] pt-1 mt-10">
+            <span className="font-semibold text-[#1b365d]">{classTeacherName || ""}</span>
+            <div className="text-[10px] text-gray-600">Class Incharge Signature</div>
           </div>
         </div>
         <div className="text-center">
-          <div className="border-t border-black pt-1 mt-10">
-            <span className="font-semibold">
+          <div className="border-t border-[#1b365d] pt-1 mt-10">
+            <div className="text-[10px] text-gray-600">Date</div>
+          </div>
+        </div>
+        <div className="text-center">
+          <div className="border-t border-[#1b365d] pt-1 mt-10">
+            <span className="font-semibold text-[#1b365d]">
               {school.principalName || ""}
             </span>
             <div className="text-[10px] text-gray-600">
-              {school.principalTitle || "Principal"}
+              {school.principalTitle || "Principal Signature"}
             </div>
             {!school.principalConfigured && canConfigure ? (
               <Link
@@ -517,6 +556,7 @@ export default function ReportCardView({
 
   return (
     <div className="result-card-wrapper">
+      <ReportCardPrintStyles />
       {/* Screen-only exam picker */}
       {onSelectExam && (
         <ExamSelector
