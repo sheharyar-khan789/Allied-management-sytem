@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import Image from "next/image";
 
 const OFFICIAL_LOGO = "/images/allied-schools-logo.jpeg";
@@ -16,6 +15,9 @@ export default function AdminMarksheetsPage() {
   const [metaLoading, setMetaLoading] = useState(true);
   const [error, setError] = useState("");
   const printRef = useRef<HTMLDivElement>(null);
+  // Guards against a slower, earlier fetch (e.g. from a quick class/exam switch) resolving after
+  // a newer one and overwriting its result — only the response matching the latest request is applied.
+  const requestIdRef = useRef(0);
 
   useEffect(() => {
     setMetaLoading(true);
@@ -35,6 +37,7 @@ export default function AdminMarksheetsPage() {
 
   const handleGenerate = async () => {
     if (!selectedClassId || !selectedExamId) return;
+    const requestId = ++requestIdRef.current;
     setLoading(true);
     setError("");
     setMarksheet(null);
@@ -43,15 +46,17 @@ export default function AdminMarksheetsPage() {
         `/api/marksheets?classId=${encodeURIComponent(selectedClassId)}&examId=${encodeURIComponent(selectedExamId)}`
       );
       const json = await res.json();
+      if (requestId !== requestIdRef.current) return; // a newer request has since superseded this one
       if (res.ok && json.success) {
         setMarksheet(json);
       } else {
         setError(json.error || "Failed to generate mark sheet.");
       }
     } catch {
+      if (requestId !== requestIdRef.current) return;
       setError("Failed to generate mark sheet. Please check your connection.");
     } finally {
-      setLoading(false);
+      if (requestId === requestIdRef.current) setLoading(false);
     }
   };
 
@@ -66,16 +71,13 @@ export default function AdminMarksheetsPage() {
     <>
       <style>{`
         @media print {
-          body > * { display: none !important; }
-          #marksheet-print-root { display: block !important; }
-          #marksheet-print-root { position: fixed; top: 0; left: 0; width: 100%; }
           .no-print { display: none !important; }
+          body * { visibility: hidden; }
+          #marksheet-print-root, #marksheet-print-root * { visibility: visible; }
+          #marksheet-print-root { position: absolute; top: 0; left: 0; width: 100%; }
           @page { size: A3 landscape; margin: 10mm; }
           table { font-size: 9px !important; }
           th, td { padding: 3px 4px !important; }
-        }
-        @media screen {
-          #marksheet-print-root { display: block; }
         }
       `}</style>
 
@@ -174,12 +176,11 @@ export default function AdminMarksheetsPage() {
         )}
       </div>
 
-      {/* Portaled to body so the `body > *` print-CSS hide rule doesn't also hide this (a display:none ancestor can't be undone by a descendant's own display). */}
-      {marksheet && typeof document !== "undefined" && createPortal(
+      {/* Printable Mark Sheet */}
+      {marksheet && (
         <div id="marksheet-print-root" ref={printRef} className="mt-6">
           <MarkSheetTable marksheet={marksheet} />
-        </div>,
-        document.body
+        </div>
       )}
     </>
   );
