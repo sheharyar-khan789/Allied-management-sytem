@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import Image from "next/image";
 
 const OFFICIAL_LOGO = "/images/allied-schools-logo.jpeg";
@@ -173,11 +174,12 @@ export default function AdminMarksheetsPage() {
         )}
       </div>
 
-      {/* Printable Mark Sheet */}
-      {marksheet && (
+      {/* Portaled to body so the `body > *` print-CSS hide rule doesn't also hide this (a display:none ancestor can't be undone by a descendant's own display). */}
+      {marksheet && typeof document !== "undefined" && createPortal(
         <div id="marksheet-print-root" ref={printRef} className="mt-6">
           <MarkSheetTable marksheet={marksheet} />
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );
